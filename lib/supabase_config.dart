@@ -1,0 +1,9 @@
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+final supabase = Supabase.instance.client;
+
+class SupabaseConfig {
+  static const String url = 'https://pccmojwhombigramsnvl.supabase.co';
+  static const String anonKey = 'sb_publishable_yXb5XCUOJoQ2V040aKvezA_sWbWDdM9';
+  static const String bucketName = 'cow';
+}
