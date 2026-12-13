@@ -142,9 +142,11 @@ class CowService extends ChangeNotifier {
     } catch (e) {
       logger.e('Error fetching cows: $e', error: e);
       if (AuthService().isInvalidAuthError(e)) {
-        _cows = [];
-        notifyListeners();
-        await AuthService().signOut();
+        final stillValid = await AuthService().validateOrRefreshSession();
+        if (!stillValid) {
+          _cows = [];
+          notifyListeners();
+        }
       }
     } finally {
       if (!silentlyFetch) {

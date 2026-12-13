@@ -8,6 +8,11 @@ import 'package:th_cow_passport/services/profile/models/user_model.dart';
 final logger = Logger();
 
 class AuthService {
+  static const String _profileColumns =
+      'id, role, title, first_name, last_name, birth_date, mobile_phone, address, province, is_dld_verified, dld_verified_at, created_at, updated_at';
+  static const String _minimalProfileColumns =
+      'id, first_name, last_name, is_dld_verified';
+
   SupabaseClient get supabaseClient => supabase;
 
   // Sign up with email, password, and user metadata
@@ -184,7 +189,15 @@ class AuthService {
     }
   }
 
-  // Validate persisted session on startup; if expired, invalid, or missing DB user, force login
+  bool _isPermissionDeniedError(Object error) {
+    if (error is PostgrestException) {
+      return error.code == '42501' || error.code == '403';
+    }
+    return false;
+  }
+
+  // Remember user across app launches: refresh expired access tokens automatically,
+  // and only sign out to /login when the session is actually expired or revoked.
   Future<bool> validateOrRefreshSession() async {
     final session = supabaseClient.auth.currentSession;
     if (session == null) {
@@ -192,29 +205,19 @@ class AuthService {
       return false;
     }
 
-    // If the persisted token is already expired, sign out and require fresh login
-    if (session.isExpired) {
-      logger.w('[AuthService] Stored session is expired; requiring login first');
-      await signOut();
-      return false;
-    }
-
     try {
-      final userResponse = await supabaseClient.auth.getUser();
-      final authUser = userResponse.user;
-      if (authUser == null) {
-        await signOut();
-        return false;
+      if (session.isExpired) {
+        final refreshed = await supabaseClient.auth.refreshSession();
+        if (refreshed.session == null || refreshed.session!.isExpired) {
+          logger.w('[AuthService] Session refresh returned no valid session; signing out');
+          await signOut();
+          return false;
+        }
       }
 
-      final profileRow = await supabaseClient
-          .from('users')
-          .select('id')
-          .eq('id', authUser.id)
-          .maybeSingle();
-
-      if (profileRow == null) {
-        logger.w('[AuthService] Stored session has no user profile in DB; signing out');
+      final userResponse = await supabaseClient.auth.getUser();
+      if (userResponse.user == null) {
+        logger.w('[AuthService] Auth user no longer exists; signing out');
         await signOut();
         return false;
       }
@@ -222,7 +225,13 @@ class AuthService {
       sessionRecognized = true;
       return true;
     } catch (e) {
-      logger.w('[AuthService] Session validation failed; signing out to require login', error: e);
+      if (_isNetworkError(e) && !session.isExpired) {
+        logger.w('[AuthService] Offline with active session; keeping remembered login');
+        sessionRecognized = true;
+        return true;
+      }
+
+      logger.w('[AuthService] Session expired or invalid; signing out to require login', error: e);
       await signOut();
       return false;
     }
@@ -283,14 +292,16 @@ class AuthService {
     if (session == null) return null;
 
     if (session.isExpired) {
-      await signOut();
-      return null;
+      final isValid = await validateOrRefreshSession();
+      if (!isValid) return null;
+      session = supabaseClient.auth.currentSession;
+      if (session == null) return null;
     }
 
     try {
       final response = await supabaseClient
           .from('users')
-          .select()
+          .select(_profileColumns)
           .eq('id', session.user.id)
           .maybeSingle();
 
@@ -302,13 +313,42 @@ class AuthService {
       return User.fromMap(response);
     } catch (e) {
       logger.e('[AuthService] Failed to load current user from database', error: e);
-      if (isInvalidAuthError(e)) {
-        await signOut();
-        return null;
-      }
-      if (_isNetworkError(e)) {
+
+      if (_isPermissionDeniedError(e)) {
+        final fallbackUser = await _loadMinimalUserProfile(session);
+        if (fallbackUser != null) return fallbackUser;
         rethrow;
       }
+
+      if (isInvalidAuthError(e)) {
+        final isValid = await validateOrRefreshSession();
+        if (!isValid) return null;
+      }
+
+      rethrow;
+    }
+  }
+
+  Future<User?> _loadMinimalUserProfile(Session session) async {
+    try {
+      final minimal = await supabaseClient
+          .from('users')
+          .select(_minimalProfileColumns)
+          .eq('id', session.user.id)
+          .maybeSingle();
+
+      if (minimal == null) return null;
+
+      final metadata = session.user.userMetadata ?? const <String, dynamic>{};
+      return User.fromMap({
+        ...minimal,
+        'mobile_phone': metadata['mobile_phone'],
+      });
+    } catch (fallbackError) {
+      logger.w(
+        '[AuthService] Minimal user profile query also failed',
+        error: fallbackError,
+      );
       return null;
     }
   }
