@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:th_cow_passport/services/auth/auth_service.dart';
 import 'package:th_cow_passport/services/cow_management/models/cow_model.dart';
 import '../../../supabase_config.dart';
 import 'package:logger/logger.dart';
@@ -23,12 +24,16 @@ class CowService extends ChangeNotifier {
 
   // Fetch only my cows that are not soft-deleted
   Future<void> fetchCows({bool forceRefresh = false}) async {
-    // 1. ดึง User ID ของผู้ใช้ที่ล็อกอินอยู่ปัจจุบัน
-    final myUserId = supabase.auth.currentUser?.id;
+    // 1. ตรวจสอบ Session ที่ยังใช้งานได้ก่อนโหลดข้อมูลหรือ Cache
+    final session = supabase.auth.currentSession;
+    final myUserId = session?.user.id;
 
-    // ถ้าไม่ได้ล็อกอิน หรือหา ID ไม่เจอ ให้หยุดทำงาน (หรือเคลียร์ลิสต์)
-    if (myUserId == null) {
-      logger.w('User not logged in. Cannot fetch personal cows.');
+    // ถ้าไม่ได้ล็อกอิน หรือ Session หมดอายุ ให้เคลียร์ลิสต์และไม่แสดงข้อมูลจาก Cache
+    if (session == null ||
+        session.isExpired ||
+        !sessionRecognized ||
+        myUserId == null) {
+      logger.w('User not logged in or session expired. Cannot fetch personal cows.');
       _cows = [];
       notifyListeners();
       return;
@@ -136,6 +141,11 @@ class CowService extends ChangeNotifier {
       notifyListeners();
     } catch (e) {
       logger.e('Error fetching cows: $e', error: e);
+      if (AuthService().isInvalidAuthError(e)) {
+        _cows = [];
+        notifyListeners();
+        await AuthService().signOut();
+      }
     } finally {
       if (!silentlyFetch) {
         _setLoading(false);

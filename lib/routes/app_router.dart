@@ -29,6 +29,37 @@ final _shellNavigatorDKey = GlobalKey<NavigatorState>(debugLabel: 'shellD');
 // ตัวแปรสำหรับเช็คว่าเปิดแอปมาจากการกดลิงก์กู้รหัสผ่านหรือไม่
 bool isRecoveringPassword = false;
 
+String? computeAuthRedirect({
+  required bool hasValidSession,
+  required bool isRecoveringPasswordFlag,
+  required String matchedLocation,
+}) {
+  final isLoggingIn = matchedLocation == '/login';
+  final isRegistering = matchedLocation == '/register';
+  final isForgotPassword = matchedLocation == '/forgot-password';
+  final isResetPassword = matchedLocation == '/reset-password';
+  final isPublicView = matchedLocation.startsWith('/cow-detail');
+
+  if (isRecoveringPasswordFlag && !isResetPassword) {
+    return '/reset-password';
+  }
+
+  if (!hasValidSession &&
+      !isLoggingIn &&
+      !isRegistering &&
+      !isForgotPassword &&
+      !isResetPassword &&
+      !isPublicView) {
+    return '/login';
+  }
+
+  if (hasValidSession && (isLoggingIn || isRegistering || isForgotPassword)) {
+    return '/';
+  }
+
+  return null;
+}
+
 final router = GoRouter(
   initialLocation: '/',
   navigatorKey: _rootNavigatorKey,
@@ -39,41 +70,14 @@ final router = GoRouter(
   // 2. เพิ่ม logic การ Redirect
   redirect: (context, state) {
     final session = supabase.auth.currentSession;
-    final isLoggingIn = state.matchedLocation == '/login';
-    final isRegistering = state.matchedLocation == '/register';
-    final isForgotPassword = state.matchedLocation == '/forgot-password';
-    final isResetPassword = state.matchedLocation == '/reset-password';
-    final isPublicView = state.matchedLocation.startsWith('/cow-detail');
+    final hasValidSession =
+        session != null && !session.isExpired && sessionRecognized;
 
-    // --- เพิ่มเงื่อนไขนี้: ถ้ากำลังอยู่ในโหมดกู้รหัสผ่าน ให้บังคับไปหน้า /reset-password ทันที ---
-    if (isRecoveringPassword && !isResetPassword) {
-      return '/reset-password';
-    }
-
-    // ถ้ายังไม่ Login และไม่ได้อยู่ที่หน้า Login หรือ Register -> บังคับไป Login
-    if (session == null && !isLoggingIn && !isRegistering && !isForgotPassword && !isResetPassword && !isPublicView) {
-      return '/login';
-    }
-
-    /// ถ้า Login แล้ว แต่อยู่ที่หน้า Login, Register หรือ ลืมรหัสผ่าน -> ให้ไปหน้าแรก (Home)
-    if (session != null && (isLoggingIn || isRegistering || isForgotPassword)) {
-      return '/';
-    }
-
-    // If there is an existing Supabase session restored on hot restart but
-    // the app hasn't recognized it in this runtime, require the user to
-    // explicitly log in again. This prevents the app from silently landing
-    // on the home/profile screens after a hot restart.
-    if (session != null &&
-        !sessionRecognized &&
-        !isLoggingIn &&
-        !isRegistering &&
-        !isForgotPassword &&
-        !isResetPassword) {
-      return '/login';
-    }
-
-    return null; // ไม่มีการ redirect
+    return computeAuthRedirect(
+      hasValidSession: hasValidSession,
+      isRecoveringPasswordFlag: isRecoveringPassword,
+      matchedLocation: state.matchedLocation,
+    );
   },
 
   routes: [
@@ -214,9 +218,9 @@ class GoRouterRefreshStream extends ChangeNotifier {
         // --- ดักจับ Event กู้รหัสผ่าน ---
         if (authState.event == AuthChangeEvent.passwordRecovery) {
           isRecoveringPassword = true;
-        } 
-        else if (authState.event == AuthChangeEvent.signedOut) {
+        } else if (authState.event == AuthChangeEvent.signedOut) {
           isRecoveringPassword = false;
+          sessionRecognized = false;
         }
         // -----------------------------
 

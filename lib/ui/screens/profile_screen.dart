@@ -5,10 +5,9 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:logger/logger.dart';
 import 'package:th_cow_passport/services/auth/auth_provider.dart';
-import 'package:th_cow_passport/services/auth/auth_service.dart';
+import 'package:th_cow_passport/services/cow_management/cow_list/cow_list_service.dart';
 import 'package:th_cow_passport/services/profile/models/user_model.dart';
 import 'package:th_cow_passport/services/profile/services/dld_verification_service.dart';
-import 'package:th_cow_passport/supabase_config.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -281,6 +280,139 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _confirmAndSignOut(BuildContext context, WidgetRef ref) async {
+    final colorScheme = Theme.of(context).colorScheme;
+    final bool? confirm = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text('ยืนยันออกจากระบบ?'),
+          content: const Text('คุณแน่ใจหรือไม่ว่าต้องการออกจากระบบ?'),
+          actions: <Widget>[
+            TextButton(
+              style: TextButton.styleFrom(minimumSize: Size(64.w, 48.h)),
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('ยกเลิก'),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(minimumSize: Size(88.w, 48.h)),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(
+                'ออกจากระบบ',
+                style: TextStyle(color: colorScheme.error),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirm != true) return;
+
+    logger.i('[ProfileScreen] User initiating sign out');
+    try {
+      await ref.read(authServiceProvider).signOut();
+      ref.invalidate(cowServiceProvider);
+      ref.invalidate(currentUserProvider);
+      logger.i('[ProfileScreen] [SUCCESS] Sign out completed');
+      if (context.mounted) {
+        context.go('/login');
+      }
+    } catch (e) {
+      logger.e('[ProfileScreen] [ERROR] Sign out failed', error: e);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('ไม่สามารถออกจากระบบได้: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _buildRecoveryState(
+    BuildContext context,
+    WidgetRef ref, {
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String subtitle,
+  }) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final email = ref.read(authServiceProvider).getCurrentUserEmail();
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 24.h),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 56.r, color: iconColor),
+            SizedBox(height: 16.h),
+            Text(
+              title,
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            if (email != null && email.isNotEmpty) ...[
+              SizedBox(height: 6.h),
+              Text(
+                email,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: Colors.grey.shade600,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+            SizedBox(height: 8.h),
+            Text(
+              subtitle,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: Colors.grey.shade600,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            SizedBox(height: 28.h),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () => ref.invalidate(currentUserProvider),
+                icon: const Icon(Icons.refresh),
+                label: const Text('ลองใหม่'),
+                style: ElevatedButton.styleFrom(
+                  minimumSize: Size(double.infinity, 48.h),
+                ),
+              ),
+            ),
+            SizedBox(height: 12.h),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _confirmAndSignOut(context, ref),
+                icon: Icon(Icons.logout, color: colorScheme.error),
+                label: Text(
+                  'ออกจากระบบ',
+                  style: TextStyle(
+                    color: colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: Size(double.infinity, 48.h),
+                  side: BorderSide(color: colorScheme.error),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -302,14 +434,21 @@ class ProfileScreen extends ConsumerWidget {
       body: userAsync.when(
         data: (user) {
           if (user == null) {
-            return Center(
-              child:
-                  Text('ไม่พบข้อมูลผู้ใช้', style: theme.textTheme.bodyLarge),
+            return _buildRecoveryState(
+              context,
+              ref,
+              icon: Icons.person_off_outlined,
+              iconColor: Colors.grey.shade500,
+              title: 'ไม่พบข้อมูลผู้ใช้',
+              subtitle:
+                  'เซสชันอาจหมดอายุ หรือไม่พบข้อมูลบัญชีในระบบ\nกรุณาลองใหม่อีกครั้ง หรือออกจากระบบเพื่อเข้าสู่ระบบใหม่',
             );
           }
 
           final fullName = '${user.firstName} ${user.lastName}'.trim();
-          final email = supabase.auth.currentUser?.email ?? 'ไม่ระบุอีเมล';
+          final email =
+              ref.read(authServiceProvider).getCurrentUserEmail() ??
+                  'ไม่ระบุอีเมล';
 
           logger
               .i('[ProfileScreen] Loaded user: $fullName, Role: ${user.role}');
@@ -517,53 +656,14 @@ class ProfileScreen extends ConsumerWidget {
                     text: 'การแจ้งเตือน',
                     onTap: () => context.push('/notifications')),
 
-                _buildProfileMenu(context,
-                    icon: Icons.logout,
-                    text: 'ออกจากระบบ',
-                    textColor: colorScheme.error,
-                    iconColor: colorScheme.error, onTap: () async {
-                  final bool? confirm = await showDialog<bool>(
-                    context: context,
-                    builder: (BuildContext context) {
-                      return AlertDialog(
-                        title: const Text('ยืนยันออกจากระบบ?'),
-                        content:
-                            const Text('คุณแน่ใจหรือไม่ว่าต้องการออกจากระบบ?'),
-                        actions: <Widget>[
-                          TextButton(
-                            child: const Text('ยกเลิก'),
-                            onPressed: () => Navigator.of(context).pop(false),
-                          ),
-                          TextButton(
-                            child: const Text('ออกจากระบบ',
-                                style: TextStyle(color: Colors.red)),
-                            onPressed: () => Navigator.of(context).pop(true),
-                          ),
-                        ],
-                      );
-                    },
-                  );
-
-                  if (confirm != true) return;
-
-                  logger.i('[ProfileScreen] User initiating sign out');
-                  try {
-                    final authService = AuthService();
-                    await authService.signOut();
-                    logger.i('[ProfileScreen] [SUCCESS] Sign out completed');
-                  } catch (e) {
-                    logger.e('[ProfileScreen] [ERROR] Sign out failed',
-                        error: e);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('ไม่สามารถออกจากระบบได้: $e'),
-                          backgroundColor: Colors.red,
-                        ),
-                      );
-                    }
-                  }
-                }),
+                _buildProfileMenu(
+                  context,
+                  icon: Icons.logout,
+                  text: 'ออกจากระบบ',
+                  textColor: colorScheme.error,
+                  iconColor: colorScheme.error,
+                  onTap: () => _confirmAndSignOut(context, ref),
+                ),
                 SizedBox(height: 32.h),
               ],
             ),
@@ -575,25 +675,14 @@ class ProfileScreen extends ConsumerWidget {
         error: (error, stackTrace) {
           logger.e('[ProfileScreen] Error loading user data',
               error: error, stackTrace: stackTrace);
-          return Center(
-            child: Padding(
-              padding: EdgeInsets.all(24.w),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.error_outline,
-                      size: 48.r, color: colorScheme.error),
-                  SizedBox(height: 16.h),
-                  Text('เกิดข้อผิดพลาดในการโหลดข้อมูล',
-                      style: theme.textTheme.bodyLarge),
-                  SizedBox(height: 16.h),
-                  ElevatedButton(
-                    onPressed: () => ref.refresh(currentUserProvider),
-                    child: const Text('ลองใหม่'),
-                  ),
-                ],
-              ),
-            ),
+          return _buildRecoveryState(
+            context,
+            ref,
+            icon: Icons.error_outline,
+            iconColor: colorScheme.error,
+            title: 'เกิดข้อผิดพลาดในการโหลดข้อมูล',
+            subtitle:
+                'ไม่สามารถเชื่อมต่อข้อมูลบัญชีได้ในขณะนี้\nกรุณาลองใหม่อีกครั้ง หรือออกจากระบบ',
           );
         },
       ),

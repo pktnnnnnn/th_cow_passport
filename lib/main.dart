@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:th_cow_passport/routes/app_router.dart';
+import 'package:th_cow_passport/services/auth/auth_service.dart';
 import 'package:th_cow_passport/services/notification/notification_service.dart';
 import 'package:th_cow_passport/supabase_config.dart';
 import 'package:th_cow_passport/ui/theme/app_theme.dart';
@@ -25,9 +26,9 @@ Future<void> main() async {
   // or just fire and forget if it's okay for it to load in background.
   ThaiAddressDatasource().loadData();
 
-  // If there's already a session when the app starts
+  // Validate or refresh any persisted session when the app starts
   if (supabase.auth.currentSession != null) {
-    sessionRecognized = true;
+    await AuthService().validateOrRefreshSession();
   }
 
   runApp(const ProviderScope(child: MainApp()));

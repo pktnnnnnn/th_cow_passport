@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:logger/logger.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
 import 'package:th_cow_passport/supabase_config.dart';
 import 'package:th_cow_passport/services/profile/models/user_model.dart';
@@ -6,7 +8,7 @@ import 'package:th_cow_passport/services/profile/models/user_model.dart';
 final logger = Logger();
 
 class AuthService {
-  final supabaseClient = supabase;
+  SupabaseClient get supabaseClient => supabase;
 
   // Sign up with email, password, and user metadata
   // The Supabase auth trigger will automatically create the user record in the 'users' table
@@ -143,17 +145,109 @@ class AuthService {
     }
   }
 
-  // Sign out
+  bool _isNetworkError(Object error) {
+    if (error is AuthRetryableFetchException || error is SocketException) {
+      return true;
+    }
+    final text = error.toString();
+    return text.contains('SocketException') ||
+        text.contains('ClientException') ||
+        text.contains('Failed host lookup');
+  }
+
+  bool isInvalidAuthError(Object error) {
+    if (_isNetworkError(error)) return false;
+    if (error is AuthException) return true;
+    if (error is PostgrestException) {
+      return error.code == 'PGRST301' ||
+          error.code == 'PGRST302' ||
+          error.code == '401' ||
+          error.message.toLowerCase().contains('jwt');
+    }
+    return false;
+  }
+
+  Future<void> _clearLocalUserCache({String? userId}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final keysToRemove = prefs.getKeys().where((key) {
+        if (userId != null && key == 'cached_cows_$userId') return true;
+        return key.startsWith('cached_cows_') ||
+            key.startsWith('cached_cow_detail_');
+      }).toList();
+
+      for (final key in keysToRemove) {
+        await prefs.remove(key);
+      }
+    } catch (e) {
+      logger.w('[AuthService] Failed to clear local cache', error: e);
+    }
+  }
+
+  // Validate persisted session on startup; if expired, invalid, or missing DB user, force login
+  Future<bool> validateOrRefreshSession() async {
+    final session = supabaseClient.auth.currentSession;
+    if (session == null) {
+      sessionRecognized = false;
+      return false;
+    }
+
+    // If the persisted token is already expired, sign out and require fresh login
+    if (session.isExpired) {
+      logger.w('[AuthService] Stored session is expired; requiring login first');
+      await signOut();
+      return false;
+    }
+
+    try {
+      final userResponse = await supabaseClient.auth.getUser();
+      final authUser = userResponse.user;
+      if (authUser == null) {
+        await signOut();
+        return false;
+      }
+
+      final profileRow = await supabaseClient
+          .from('users')
+          .select('id')
+          .eq('id', authUser.id)
+          .maybeSingle();
+
+      if (profileRow == null) {
+        logger.w('[AuthService] Stored session has no user profile in DB; signing out');
+        await signOut();
+        return false;
+      }
+
+      sessionRecognized = true;
+      return true;
+    } catch (e) {
+      logger.w('[AuthService] Session validation failed; signing out to require login', error: e);
+      await signOut();
+      return false;
+    }
+  }
+
+  // Sign out with guaranteed local fallback and cache cleanup
   Future<void> signOut() async {
+    final userId = supabaseClient.auth.currentUser?.id;
+    sessionRecognized = false;
+    await _clearLocalUserCache(userId: userId);
+
     try {
       logger.i('[AuthService] Signing out user');
       await supabaseClient.auth.signOut();
       logger.i('[AuthService.signOut] [SUCCESS] Sign out successful');
-      // Clear runtime recognition so hot restart or next run requires fresh login
-      sessionRecognized = false;
     } catch (e) {
-      logger.e('[AuthService] Sign out error', error: e);
-      rethrow;
+      logger.w(
+        '[AuthService] Remote sign out failed, forcing local sign out',
+        error: e,
+      );
+      try {
+        await supabaseClient.auth.signOut(scope: SignOutScope.local);
+      } catch (localError) {
+        logger.e('[AuthService] Local sign out error', error: localError);
+      }
     }
   }
 
@@ -185,29 +279,53 @@ class AuthService {
 
   // Get current user details from database
   Future<User?> getCurrentUserFromDatabase() async {
-    final session = supabaseClient.auth.currentSession;
+    var session = supabaseClient.auth.currentSession;
     if (session == null) return null;
+
+    if (session.isExpired) {
+      await signOut();
+      return null;
+    }
 
     try {
       final response = await supabaseClient
           .from('users')
           .select()
           .eq('id', session.user.id)
-          .single();
+          .maybeSingle();
+
+      if (response == null) {
+        logger.w('[AuthService] No user record in database for id: ${session.user.id}');
+        return null;
+      }
 
       return User.fromMap(response);
     } catch (e) {
+      logger.e('[AuthService] Failed to load current user from database', error: e);
+      if (isInvalidAuthError(e)) {
+        await signOut();
+        return null;
+      }
+      if (_isNetworkError(e)) {
+        rethrow;
+      }
       return null;
     }
   }
 
-  // Check if user is authenticated
+  // Check if user is authenticated with a non-expired session
   bool isAuthenticated() {
-    return supabaseClient.auth.currentSession != null;
+    final session = supabaseClient.auth.currentSession;
+    return session != null && !session.isExpired && sessionRecognized;
   }
 
   // Get auth user ID
   String? getUserId() {
     return supabaseClient.auth.currentSession?.user.id;
+  }
+
+  // Get auth user email
+  String? getCurrentUserEmail() {
+    return supabaseClient.auth.currentUser?.email;
   }
 }

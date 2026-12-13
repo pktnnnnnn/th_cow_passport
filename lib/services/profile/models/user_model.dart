@@ -7,7 +7,13 @@ enum UserRole {
   BUYER;
 
   String toJson() => name;
-  static UserRole fromJson(String json) => values.byName(json);
+  static UserRole fromJson(String json) {
+    final normalized = json.trim().toUpperCase();
+    return values.firstWhere(
+      (role) => role.name == normalized,
+      orElse: () => UserRole.FARMER,
+    );
+  }
 }
 
 class User {
@@ -77,24 +83,27 @@ class User {
   // fromMap
   factory User.fromMap(Map<String, dynamic> map) {
     return User(
-      id: map['id'],
-      role: UserRole.fromJson(map['role'] ?? 'FARMER'),
-      title: map['title'],
-      firstName: map['first_name'] ?? '',
-      lastName: map['last_name'] ?? '',
-      birthDate:
-          map['birth_date'] != null ? DateTime.parse(map['birth_date']) : null,
-      mobilePhone: map['mobile_phone'],
-      address: map['address'],
-      province: map['province'],
-      isDldVerified: map['is_dld_verified'] ?? false,
-      dldVerifiedAt: map['dld_verified_at'] != null
-          ? DateTime.parse(map['dld_verified_at'])
+      id: map['id']?.toString() ?? '',
+      role: UserRole.fromJson(map['role']?.toString() ?? 'FARMER'),
+      title: map['title']?.toString(),
+      firstName: map['first_name']?.toString() ?? '',
+      lastName: map['last_name']?.toString() ?? '',
+      birthDate: map['birth_date'] != null
+          ? DateTime.tryParse(map['birth_date'].toString())
           : null,
-      createdAt:
-          map['created_at'] != null ? DateTime.parse(map['created_at']) : null,
-      updatedAt:
-          map['updated_at'] != null ? DateTime.parse(map['updated_at']) : null,
+      mobilePhone: map['mobile_phone']?.toString(),
+      address: map['address']?.toString(),
+      province: map['province']?.toString(),
+      isDldVerified: map['is_dld_verified'] == true,
+      dldVerifiedAt: map['dld_verified_at'] != null
+          ? DateTime.tryParse(map['dld_verified_at'].toString())
+          : null,
+      createdAt: map['created_at'] != null
+          ? DateTime.tryParse(map['created_at'].toString())
+          : null,
+      updatedAt: map['updated_at'] != null
+          ? DateTime.tryParse(map['updated_at'].toString())
+          : null,
     );
   }
 
