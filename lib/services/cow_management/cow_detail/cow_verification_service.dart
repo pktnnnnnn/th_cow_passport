@@ -3,10 +3,11 @@ import 'package:http/http.dart' as http;
 import 'package:logger/logger.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:th_cow_passport/supabase_config.dart';
 
 class CowVerificationService {
   final logger = Logger();
-  final String apiUrl = 'https://sp2025-cow-ai-api.ngrok.app/verify';
+  final String apiUrl = SupabaseConfig.cowVerifyApiUrl;
 
   /// ตรวจสอบรูปหน้าที่เพิ่งถ่าย (capturedFacePath) กับรูปหน้า original ทั้งหมด
   /// คืนค่า [true] ถ้าผลลัพธ์ prediction = true มากกว่าครึ่งนึงของจำนวนรูปทั้งหมด

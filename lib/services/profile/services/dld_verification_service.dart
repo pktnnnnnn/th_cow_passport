@@ -15,7 +15,7 @@ class DldVerificationService {
   /// ส่ง payload formdata key = searchFarmerValue ตามด้วยเลขบัตรประชาชน
   Future<bool> verifyFarmer(String citizenId, String userId) async {
     try {
-      logger.i('[DldVerificationService] Verifying farmer with citizenId: $citizenId');
+      logger.i('[DldVerificationService] Verifying farmer status with DLD API');
 
       // 1. Hash the citizen ID (ป้องกันการสืบย้อนกลับและไม่เก็บเลขจริง)
       final bytes = utf8.encode(citizenId);

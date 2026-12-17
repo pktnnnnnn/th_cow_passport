@@ -68,3 +68,17 @@ android_old/
 
 # บังคับข้าม ephemeral ทุก Platform
 /*/flutter/ephemeral/
+
+# Security, Environment & Firebase/Supabase Configs
+.env
+.env.*
+**/firebase_options.dart
+**/google-services.json
+**/GoogleService-Info.plist
+env.json
+env.*.json
+!env.example.json
+.firebase/
+android/key.properties
+*.jks
+*.p12
